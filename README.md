@@ -51,6 +51,9 @@ uv run python -m unittest discover tools/tests
 python3 -m unittest discover phone-kit/tests
 ```
 
+CI runs the same tests on every pull request. It has no Radeon 780M: a green run says nothing about the driver patch, the capture on
+real hardware or the numbers in `docs/`.
+
 ## Limits
 
 Everything was measured on one machine: a Ryzen 9 7940HS with DDR5-5600, Linux 6.12, and Mesa 26.3.3 with our patch. Do not carry a
