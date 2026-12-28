@@ -1,0 +1,14 @@
+BB0:
+	s_mov_b32 s3, s1
+	s_movk_i32 s1, 0x8000
+	s_load_b256 s[8:15], s[0:1], null
+	v_lshl_add_u32 v0, s2, 6, v0
+	s_delay_alu instid0(VALU_DEP_1)
+	v_lshlrev_b32_e32 v0, 2, v0
+	s_waitcnt lgkmcnt(0)
+	buffer_load_b32 v1, v0, s[8:11], 0 offen
+	buffer_load_b32 v2, v0, s[12:15], 0 offen
+	s_waitcnt vmcnt(0)
+	v_fmac_f32_e32 v2, s3, v1
+	buffer_store_b32 v2, v0, s[12:15], 0 offen
+	s_endpgm

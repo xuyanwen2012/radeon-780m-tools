@@ -1,0 +1,44 @@
+diff --git a/projects/rocprof-trace-decoder/source/gfx10/token_types.h b/projects/rocprof-trace-decoder/source/gfx10/token_types.h
+index fdce18d..6b6b790 100644
+--- a/projects/rocprof-trace-decoder/source/gfx10/token_types.h
++++ b/projects/rocprof-trace-decoder/source/gfx10/token_types.h
+@@ -55,6 +55,10 @@ enum RdnaType
+     LDS_CONFIG,
+     MEDIUM_TIME,
+     LAST_MI400_TYPE = MEDIUM_TIME,
++
++    // RADV's captures for RGP hold these, rocprofiler excludes them
++    ALU_EXEC,
++    VMEM_EXEC,
+     NAVI_TYPE_LAST
+ };
+ 
+diff --git a/projects/rocprof-trace-decoder/source/gfx11/gfx11token.cpp b/projects/rocprof-trace-decoder/source/gfx11/gfx11token.cpp
+index 1c7c9a6..15611c5 100644
+--- a/projects/rocprof-trace-decoder/source/gfx11/gfx11token.cpp
++++ b/projects/rocprof-trace-decoder/source/gfx11/gfx11token.cpp
+@@ -38,6 +38,8 @@ TokenLookupTable::TokenLookupTable()
+     AddEncoding({MISC_GFX10,         0b1010001, 7, 24,  7, 16});
+     AddEncoding({UTIL_COUNTER,       0b0110001, 7, 48,  7,  9});
+     AddEncoding({TIMESTAMP,          0b0000001, 7, 48, 12, 48});
++    AddEncoding({ALU_EXEC,              0b1110, 4,  8,  4,  6});
++    AddEncoding({VMEM_EXEC,             0b1111, 4,  8,  4,  6});
+     // clang-format on
+ }
+ 
+@@ -71,6 +73,7 @@ gfx10::Token TokenGenerator::next()
+         int64_t real = 0;
+         globaltime = advanceTime(lookupbits, info, real);
+ 
++        if (type == RdnaType::ALU_EXEC || type == RdnaType::VMEM_EXEC) continue;
+         if (type == RdnaType::TIMESTAMP || type == RdnaType::TIME)
+         {
+             if (real != 0)
+@@ -120,6 +123,7 @@ gfx10::Token TokenGenerator::next()
+         int64_t real = 0;
+         globaltime = advanceTime(lookupbits, info, real);
+ 
++        if (type == RdnaType::ALU_EXEC || type == RdnaType::VMEM_EXEC) continue;
+         if (type == RdnaType::TIMESTAMP || type == RdnaType::TIME)
+         {
+             if (real != 0) addRealtime(real);

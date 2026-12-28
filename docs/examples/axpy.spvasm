@@ -1,0 +1,64 @@
+; SPIR-V
+; Version: 1.6
+; Generator: Google Shaderc over Glslang; 11
+; Bound: 43
+; Schema: 0
+               OpCapability Shader
+          %1 = OpExtInstImport "GLSL.std.450"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %4 "main" %gl_GlobalInvocationID %20 %26 %33
+               OpExecutionMode %4 LocalSize 64 1 1
+               OpDecorate %gl_GlobalInvocationID BuiltIn GlobalInvocationId
+               OpDecorate %_runtimearr_float ArrayStride 4
+               OpDecorate %_struct_18 Block
+               OpMemberDecorate %_struct_18 0 Offset 0
+               OpDecorate %20 Binding 1
+               OpDecorate %20 DescriptorSet 0
+               OpDecorate %_struct_24 Block
+               OpMemberDecorate %_struct_24 0 Offset 0
+               OpDecorate %_runtimearr_float_0 ArrayStride 4
+               OpDecorate %_struct_31 Block
+               OpMemberDecorate %_struct_31 0 NonWritable
+               OpMemberDecorate %_struct_31 0 Offset 0
+               OpDecorate %33 NonWritable
+               OpDecorate %33 Binding 0
+               OpDecorate %33 DescriptorSet 0
+       %void = OpTypeVoid
+          %3 = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+     %v3uint = OpTypeVector %uint 3
+%_ptr_Input_v3uint = OpTypePointer Input %v3uint
+%gl_GlobalInvocationID = OpVariable %_ptr_Input_v3uint Input
+     %uint_0 = OpConstant %uint 0
+%_ptr_Input_uint = OpTypePointer Input %uint
+      %float = OpTypeFloat 32
+%_runtimearr_float = OpTypeRuntimeArray %float
+ %_struct_18 = OpTypeStruct %_runtimearr_float
+%_ptr_StorageBuffer__struct_18 = OpTypePointer StorageBuffer %_struct_18
+         %20 = OpVariable %_ptr_StorageBuffer__struct_18 StorageBuffer
+        %int = OpTypeInt 32 1
+      %int_0 = OpConstant %int 0
+ %_struct_24 = OpTypeStruct %float
+%_ptr_PushConstant__struct_24 = OpTypePointer PushConstant %_struct_24
+         %26 = OpVariable %_ptr_PushConstant__struct_24 PushConstant
+%_ptr_PushConstant_float = OpTypePointer PushConstant %float
+%_runtimearr_float_0 = OpTypeRuntimeArray %float
+ %_struct_31 = OpTypeStruct %_runtimearr_float_0
+%_ptr_StorageBuffer__struct_31 = OpTypePointer StorageBuffer %_struct_31
+         %33 = OpVariable %_ptr_StorageBuffer__struct_31 StorageBuffer
+%_ptr_StorageBuffer_float = OpTypePointer StorageBuffer %float
+          %4 = OpFunction %void None %3
+          %5 = OpLabel
+         %14 = OpAccessChain %_ptr_Input_uint %gl_GlobalInvocationID %uint_0
+         %15 = OpLoad %uint %14
+         %28 = OpAccessChain %_ptr_PushConstant_float %26 %int_0
+         %29 = OpLoad %float %28
+         %36 = OpAccessChain %_ptr_StorageBuffer_float %33 %int_0 %15
+         %37 = OpLoad %float %36
+         %38 = OpFMul %float %29 %37
+         %40 = OpAccessChain %_ptr_StorageBuffer_float %20 %int_0 %15
+         %41 = OpLoad %float %40
+         %42 = OpFAdd %float %38 %41
+               OpStore %40 %42
+               OpReturn
+               OpFunctionEnd

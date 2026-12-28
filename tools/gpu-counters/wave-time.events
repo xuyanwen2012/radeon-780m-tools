@@ -1,0 +1,17 @@
+# Where the time of a wave goes. For wave_time.py, which explains the names; the meanings were checked on the Radeon 780M
+# with programs of known content. The first nine come from one run of the program, the others from a second one.
+GPU cycles=GRBM,0x2
+Wave cycles=SQ_WGP,0x18
+Waiting=SQ_WGP,0x23
+Waiting for loads=SQ_WGP,0x25
+Waiting for shared memory or scalar loads=SQ_WGP,0x26
+Waiting at a barrier=SQ_WGP,0x2a
+Waiting for instructions=SQ_WGP,0x29
+Waiting for something else=SQ_WGP,0x2f
+Cannot issue=SQ_WGP,0x1a
+Waiting for an ALU result=SQ_WGP,0x2d
+Cannot issue vector ALU=SQ_WGP,0x1b
+Cannot issue shared memory=SQ_WGP,0x1d
+Cannot issue loads=SQ_WGP,0x1e
+Loads=SQ_WGP,0x42
+Loads in flight=SQ_WGP,0x5a,level

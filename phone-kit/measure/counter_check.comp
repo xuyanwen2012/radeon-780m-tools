@@ -1,0 +1,39 @@
+// Five shaders whose work is known, see check_counters.py. One wave of 64 per workgroup.
+#version 460
+#extension GL_KHR_shader_subgroup_basic : require
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) buffer Data { vec4 data[]; };
+
+#define X10(op) op op op op op op op op op op
+#define X100(op) X10(X10(op))
+#define X1000(op) X10(X100(op))
+#define ROW(i) (gl_WorkGroupID.x * 16 + (i)) * 64 + gl_LocalInvocationID.x
+
+shared uint table[64];
+
+void main() {
+    const uint me = gl_GlobalInvocationID.x;
+    vec4 sum = vec4(0);
+
+#if defined(VALU)  // 1000 multiply-adds, each needs the one before
+    float x = data[me & 63].x, y = data[me & 63].y;
+    X1000(x = fma(x, x, y);)
+    sum = vec4(x, 2, 3, 4);
+
+#elif defined(LDS)  // 1000 additions in shared memory, each needs the one before
+    uint x = floatBitsToUint(data[me & 63].x);
+    X1000(x = atomicAdd(table[x & 63], 1);)
+    sum = vec4(uintBitsToFloat(x), 2, 3, 4);
+
+#elif defined(READ)  // every byte of the buffer once, each instruction 1 KiB in a row
+    for (uint i = 0; i < 16; ++i) sum += data[ROW(i)];
+
+#elif defined(WRITE)
+    for (uint i = 0; i < 16; ++i) data[ROW(i)] = vec4(0);
+
+#elif defined(CACHED)  // the same 4 KiB, 100 times
+    for (uint i = 0; i < 100; ++i) sum += data[(me * 4 + i) & 255];
+#endif
+
+    if (sum == vec4(1, 2, 3, 4)) data[0] = sum;  // never true, but the compiler must not see that
+}

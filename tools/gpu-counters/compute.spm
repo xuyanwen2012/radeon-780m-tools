@@ -1,0 +1,17 @@
+# Custom SPM curves for compute shaders on the Radeon 780M. Event numbers: Linux soc21_enum.h, but those of TCP from PAL,
+# because the header has one too many there: from 0x11 on its numbers are 1 too high for this GPU.
+[Waves]
+Wave cycles=SQ_WGP,0x18,ALL,sum
+Waiting for anything=SQ_WGP,0x23,ALL,sum
+Waiting to issue=SQ_WGP,0x1a,ALL,sum
+Waiting at a barrier=SQ_WGP,0x2a,ALL,sum
+[Instructions]
+Vector ALU=SQ_WGP,0x3e,ALL,sum
+Vector ALU cycles=SQ_WGP,0x67,ALL,sum
+Shared memory=SQ_WGP,0x39,ALL,sum
+Shared memory bank conflicts=SQ_WGP,0x100,ALL,sum
+[Memory]
+L0 requests=TCP,0x9,ALL,sum
+L0 misses=TCP,0x11,ALL,sum
+L2 requests=GL2C,0x3,ALL,sum
+L2 misses=GL2C,0x2b,ALL,sum

@@ -1,0 +1,17 @@
+{
+ "name": "example_780m",
+ "compute_units": 12,
+ "simds": 24,
+ "ordinary_mhz": 2799,
+ "memory_gb_per_s": 85,
+ "shader_clock_max_mhz": 2800,
+ "tick_ns": 10,
+ "capacity": {
+  "blocks": 6,
+  "simds_per_block": 4,
+  "registers": {"32": [1024, 16], "64": [512, 8]},
+  "waves_per_simd": 16,
+  "shared_bytes_per_block": 131072,
+  "groups_per_block": 32
+ }
+}

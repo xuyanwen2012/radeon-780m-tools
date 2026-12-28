@@ -1,0 +1,367 @@
+diff --git a/src/amd/common/ac_perfcounter.c b/src/amd/common/ac_perfcounter.c
+--- a/src/amd/common/ac_perfcounter.c
++++ b/src/amd/common/ac_perfcounter.c
+@@ -984,9 +984,24 @@
+ 
+    ac_cmdbuf_begin(cs);
+ 
++   /* Above the 9 bits of an SQ event, RADV_RAW_COUNTERS keeps what belongs together. */
++   const unsigned event = regs->gpu_block == SQ_WGP ? 0x1ff : 0xffff;
++
+    for (idx = 0; idx < count; ++idx) {
+       ac_cmdbuf_set_ucfg_perfctr_reg(gfx_level, hw_ip, regs->select0[idx],
+-                                     G_REG_SEL(selectors[idx]) | regs->select_or);
++                                     (G_REG_SEL(selectors[idx]) & event) | regs->select_or);
++
++      /* SPM uses the register after this one for a counter of its own and leaves its event there. As long as it is there,
++       * this counter has only 16 bits and wraps.
++       */
++      if (regs->gpu_block == SQ_WGP)
++         ac_cmdbuf_set_ucfg_perfctr_reg(gfx_level, hw_ip, regs->select0[idx] + 4, 0);
++
++      /* ACCUM_PREV sums up what the select before it has chosen. The one directly before feeds no counter, so it is
++       * not known whether the hardware means that one or the previous counter: give the level to both.
++       */
++      if (regs->gpu_block == SQ_WGP && idx > 0 && (selectors[idx] & event) == 1)
++         ac_cmdbuf_set_ucfg_perfctr_reg(gfx_level, hw_ip, regs->select0[idx] - 4, selectors[idx - 1] & event);
+    }
+ 
+    if (regs->select1) {
+diff --git a/src/amd/common/ac_perfcounter_gfx11.c b/src/amd/common/ac_perfcounter_gfx11.c
+--- a/src/amd/common/ac_perfcounter_gfx11.c
++++ b/src/amd/common/ac_perfcounter_gfx11.c
+@@ -733,8 +733,8 @@
+ 
+ /* UTCL1 */
+ static unsigned gfx11_UTCL1_select0[] = {
+-   R_03758C_UTCL1_PERFCOUNTER0_SELECT,
+-   R_037590_UTCL1_PERFCOUNTER1_SELECT,
++   R_037680_UTCL1_PERFCOUNTER0_SELECT,
++   R_037684_UTCL1_PERFCOUNTER1_SELECT,
+ };
+ static struct ac_pc_block_base gfx11_UTCL1 = {
+    .gpu_block = UTCL1,
+@@ -744,7 +744,7 @@
+    .flags = AC_PC_BLOCK_SE | AC_PC_BLOCK_SHADER_WINDOWED,
+ 
+    .select0 = gfx11_UTCL1_select0,
+-   .counter0_lo = R_035470_UTCL1_PERFCOUNTER0_LO,
++   .counter0_lo = R_035680_UTCL1_PERFCOUNTER0_LO,
+ };
+ 
+ /* GCEA */
+diff --git a/src/amd/common/ac_spm.c b/src/amd/common/ac_spm.c
+index d16818d..b68a23b 100644
+--- a/src/amd/common/ac_spm.c
++++ b/src/amd/common/ac_spm.c
+@@ -9,6 +9,7 @@
+ #include "ac_spm.h"
+ #include "ac_spm_config.h"
+ 
++#include "sid.h"
+ #include "util/bitscan.h"
+ #include "util/compiler.h"
+ #include "util/u_memory.h"
+@@ -2154,6 +2155,21 @@ ac_emit_spm_stop(struct ac_cmdbuf *cs, enum amd_ip_type ip_type,
+    /* Stop windowed performance counters. */
+    ac_emit_cp_update_windowed_counters(cs, info, ip_type, false);
+ 
++   /* The RLC stays busy, and takes no more samples, when SPM stops too close to a sample. So stop it right
++    * after one. AMD's PAL does so too, on GFX11 when the CP runs F32 firmware (m_isGfx11F32).
++    */
++   if (info->gfx_level == GFX11 && info->pfp_fw_version < 300) {
++      ac_cmdbuf_begin(cs);
++      ac_cmdbuf_emit(PKT3(PKT3_WAIT_REG_MEM, 5, 0));
++      ac_cmdbuf_emit(WAIT_REG_MEM_EQUAL);
++      ac_cmdbuf_emit(0x3728c >> 2); /* RLC_SPM_STATUS */
++      ac_cmdbuf_emit(0);
++      ac_cmdbuf_emit(4u << 16);   /* FSM_MASTER_STATE: sample */
++      ac_cmdbuf_emit(0xfu << 16); /* mask */
++      ac_cmdbuf_emit(4);          /* poll interval */
++      ac_cmdbuf_end();
++   }
++
+    /* Stop SPM counters. */
+    ac_cmdbuf_begin(cs);
+    ac_cmdbuf_set_ucfg_reg(R_036020_CP_PERFMON_CNTL,
+diff --git a/src/amd/common/ac_sqtt.c b/src/amd/common/ac_sqtt.c
+index f2b272a..44e4b1e 100644
+--- a/src/amd/common/ac_sqtt.c
++++ b/src/amd/common/ac_sqtt.c
+@@ -5,6 +5,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <stdio.h>
++
+ #include "ac_pm4.h"
+ #include "ac_sqtt.h"
+ 
+@@ -120,7 +122,7 @@ ac_is_sqtt_complete(const struct radeon_info *rad_info, const struct ac_sqtt *da
+ }
+ 
+ bool
+-ac_sqtt_add_pso_correlation(struct ac_sqtt *sqtt, uint64_t pipeline_hash, uint64_t api_hash)
++ac_sqtt_add_pso_correlation(struct ac_sqtt *sqtt, uint64_t pipeline_hash, uint64_t api_hash, const char *name)
+ {
+    struct rgp_pso_correlation *pso_correlation = &sqtt->rgp_pso_correlation;
+    struct rgp_pso_correlation_record *record;
+@@ -133,6 +135,7 @@ ac_sqtt_add_pso_correlation(struct ac_sqtt *sqtt, uint64_t pipeline_hash, uint64
+    record->pipeline_hash[0] = pipeline_hash;
+    record->pipeline_hash[1] = pipeline_hash;
+    memset(record->api_level_obj_name, 0, sizeof(record->api_level_obj_name));
++   snprintf(record->api_level_obj_name, sizeof(record->api_level_obj_name), "%s", name);
+ 
+    simple_mtx_lock(&pso_correlation->lock);
+    list_addtail(&record->list, &pso_correlation->record);
+diff --git a/src/amd/common/ac_sqtt.h b/src/amd/common/ac_sqtt.h
+index 74743c5..a2a9504 100644
+--- a/src/amd/common/ac_sqtt.h
++++ b/src/amd/common/ac_sqtt.h
+@@ -543,7 +543,8 @@ struct rgp_sqtt_marker_pipeline_bind {
+ static_assert(sizeof(struct rgp_sqtt_marker_pipeline_bind) == 12,
+               "rgp_sqtt_marker_pipeline_bind doesn't match RGP spec");
+ 
+-bool ac_sqtt_add_pso_correlation(struct ac_sqtt *sqtt, uint64_t pipeline_hash, uint64_t api_hash);
++bool ac_sqtt_add_pso_correlation(struct ac_sqtt *sqtt, uint64_t pipeline_hash, uint64_t api_hash,
++                                 const char *name);
+ 
+ bool ac_sqtt_add_code_object_loader_event(struct ac_sqtt *sqtt, uint64_t pipeline_hash,
+                                           uint64_t base_address);
+diff --git a/src/amd/vulkan/layers/radv_sqtt_layer.c b/src/amd/vulkan/layers/radv_sqtt_layer.c
+index 4d8f9eb..da97286 100644
+--- a/src/amd/vulkan/layers/radv_sqtt_layer.c
++++ b/src/amd/vulkan/layers/radv_sqtt_layer.c
+@@ -1594,7 +1594,7 @@ radv_register_rt_stage(struct radv_device *device, struct radv_ray_tracing_pipel
+ 
+    compute_unique_rt_sha(pipeline->base.base.pipeline_hash, index, blake3);
+ 
+-   result = ac_sqtt_add_pso_correlation(&device->sqtt, *(uint64_t *)blake3, pipeline->base.base.pipeline_hash);
++   result = ac_sqtt_add_pso_correlation(&device->sqtt, *(uint64_t *)blake3, pipeline->base.base.pipeline_hash, "");
+    if (!result)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+    result = ac_sqtt_add_code_object_loader_event(&device->sqtt, *(uint64_t *)blake3, shader->va);
+@@ -1649,8 +1649,12 @@ radv_register_pipeline(struct radv_device *device, struct radv_pipeline *pipelin
+ {
+    bool result;
+    uint64_t base_va = ~0;
++   char name[32] = "";
+ 
+-   result = ac_sqtt_add_pso_correlation(&device->sqtt, pipeline->pipeline_hash, pipeline->pipeline_hash);
++   if (pipeline->spirv_size)
++      snprintf(name, sizeof(name), "spirv-%08x-%u", pipeline->spirv_crc32, pipeline->spirv_size);
++
++   result = ac_sqtt_add_pso_correlation(&device->sqtt, pipeline->pipeline_hash, pipeline->pipeline_hash, name);
+    if (!result)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+diff --git a/src/amd/vulkan/radv_perfcounter.c b/src/amd/vulkan/radv_perfcounter.c
+--- a/src/amd/vulkan/radv_perfcounter.c
++++ b/src/amd/vulkan/radv_perfcounter.c
+@@ -215,9 +215,72 @@
+ 
+ #define CTR_NUM_SIMD CONSTANT(pdev->info.compiler_info.num_simd_per_compute_unit * pdev->info.num_cu)
+ 
++/* RADV_RAW_COUNTERS=FILE: the events in that file instead of RADV's own counters, one per line:
++ *
++ *    NAME=BLOCK,EVENT          how often, for example  Wave cycles=SQ_WGP,0x18
++ *    NAME=SQ_WGP,EVENT,level   a level, such as the loads in flight, summed up over all clocks
++ *
++ * A level needs two counters: the next one, with the event ACCUM_PREV, does the sum. RADV sorts the events of a block
++ * before it hands out the counters. Bits above the event number keep the two together; ac_pc_emit_select drops them.
++ */
++#define RAW_ACCUM_PREV(level) ((level) << 10 | 1 << 9 | 1)
++
++static bool
++radv_query_raw_perfcounter_descs(const struct radv_physical_device *pdev, uint32_t *count,
++                                 struct radv_perfcounter_desc *descs)
++{
++   const char *path = getenv("RADV_RAW_COUNTERS");
++   if (!path)
++      return false;
++
++   *count = 0;
++   FILE *file = fopen(path, "r");
++   if (!file) {
++      fprintf(stderr, "radv: cannot read %s\n", path);
++      return true;
++   }
++
++   char line[256];
++   uint32_t levels = 0;
++   while (fgets(line, sizeof(line), file)) {
++      char name[128], block_name[32], kind[8] = "";
++      int event;
++      if (line[0] == '#' || sscanf(line, "%127[^=]=%31[^,],%i,%7s", name, block_name, &event, kind) < 3)
++         continue;
++
++      const struct ac_pc_block *block = NULL;
++      for (unsigned i = 0; i < pdev->ac_perfcounters.num_blocks; ++i) {
++         if (!strcmp(pdev->ac_perfcounters.blocks[i].b->b->name, block_name))
++            block = &pdev->ac_perfcounters.blocks[i];
++      }
++      if (!block || event <= 0 || event >= (int)block->b->selectors) {
++         fprintf(stderr, "radv: no such event: %s", line);
++         continue;
++      }
++
++      uint32_t regs[2] = {CTR(block->b->b->gpu_block, event), 0};
++      if (!strcmp(kind, "level")) {
++         ++levels;
++         regs[1] = regs[0] | levels << 10;
++         regs[0] = CTR(block->b->b->gpu_block, RAW_ACCUM_PREV(levels));
++      }
++      if (descs) {
++         descs[*count] = PC_DESC(RADV_PC_OP_SUM, GENERIC, "", "Raw events", "", GPU_CYCLES, regs[0], regs[1]);
++         snprintf(descs[*count].name, sizeof(descs[*count].name), "%s", name);
++         descs[*count].uuid = 0x1000 + *count;
++      }
++      ++*count;
++   }
++   fclose(file);
++   return true;
++}
++
+ static void
+ radv_query_perfcounter_descs(struct radv_physical_device *pdev, uint32_t *count, struct radv_perfcounter_desc *descs)
+ {
++   if (radv_query_raw_perfcounter_descs(pdev, count, descs))
++      return;
++
+    *count = 0;
+ 
+    ADD_PC(RADV_PC_OP_MAX, CYCLES, "GPU active cycles", "GRBM", "cycles the GPU is active processing a command buffer.",
+diff --git a/src/amd/vulkan/radv_pipeline.h b/src/amd/vulkan/radv_pipeline.h
+index 50832e7..d3c40f5 100644
+--- a/src/amd/vulkan/radv_pipeline.h
++++ b/src/amd/vulkan/radv_pipeline.h
+@@ -54,6 +54,10 @@ struct radv_pipeline {
+    /* Unique pipeline hash identifier. */
+    uint64_t pipeline_hash;
+ 
++   /* Names a compute shader in traces: its SPIR-V file has this checksum and size. */
++   uint32_t spirv_crc32;
++   uint32_t spirv_size;
++
+    /* Pipeline layout info. */
+    uint32_t push_constant_size;
+ 
+diff --git a/src/amd/vulkan/radv_pipeline_compute.c b/src/amd/vulkan/radv_pipeline_compute.c
+index 5770fc4..2198267 100644
+--- a/src/amd/vulkan/radv_pipeline_compute.c
++++ b/src/amd/vulkan/radv_pipeline_compute.c
+@@ -12,6 +12,7 @@
+ #include "nir/nir.h"
+ #include "nir/radv_nir.h"
+ #include "tools/radv_rmv.h"
++#include "util/crc32.h"
+ #include "util/mesa-blake3.h"
+ #include "util/os_time.h"
+ #include "util/u_atomic.h"
+@@ -20,6 +21,7 @@
+ #include "radv_shader.h"
+ #include "radv_shader_args.h"
+ #include "vk_pipeline.h"
++#include "vk_shader_module.h"
+ #include "vk_util.h"
+ 
+ #include "ac_binary.h"
+@@ -281,6 +283,14 @@ radv_compute_pipeline_create(VkDevice _device, VkPipelineCache _cache, const VkC
+    pipeline->base.create_flags = vk_compute_pipeline_create_flags(pCreateInfo);
+    pipeline->base.is_internal = _cache == device->meta_state.cache;
+ 
++   const VkShaderModuleCreateInfo *spirv = vk_find_struct_const(pCreateInfo->stage.pNext, SHADER_MODULE_CREATE_INFO);
++   VK_FROM_HANDLE(vk_shader_module, module, pCreateInfo->stage.module);
++   if (module || spirv) {
++      pipeline->base.spirv_size = module ? module->size : spirv->codeSize;
++      pipeline->base.spirv_crc32 =
++         util_hash_crc32(module ? (const void *)module->data : spirv->pCode, pipeline->base.spirv_size);
++   }
++
+    const VkPipelineCreationFeedbackCreateInfo *creation_feedback =
+       vk_find_struct_const(pCreateInfo->pNext, PIPELINE_CREATION_FEEDBACK_CREATE_INFO);
+ 
+diff --git a/src/amd/vulkan/radv_tracepoints.py b/src/amd/vulkan/radv_tracepoints.py
+index d55de24..5c2cf7a 100644
+--- a/src/amd/vulkan/radv_tracepoints.py
++++ b/src/amd/vulkan/radv_tracepoints.py
+@@ -206,8 +206,13 @@ ENTRYPOINT_TRACEPOINTS = {
+     'CmdDispatchBase' : EntrypointTracepoint('dispatch', args=[
+         uint32_arg('base_x', 'baseGroupX'), uint32_arg('base_y', 'baseGroupY'), uint32_arg('base_z', 'baseGroupZ'),
+         uint32_arg('x', 'groupCountX'), uint32_arg('y', 'groupCountY'), uint32_arg('z', 'groupCountZ'),
++        uint32_arg('spirv_crc32', 'cmd_buffer->state.compute_pipeline->base.spirv_crc32'),
++        uint32_arg('spirv_size', 'cmd_buffer->state.compute_pipeline->base.spirv_size'),
++    ]),
++    'CmdDispatchIndirect' : EntrypointTracepoint('dispatch', args=[
++        uint32_arg('spirv_crc32', 'cmd_buffer->state.compute_pipeline->base.spirv_crc32'),
++        uint32_arg('spirv_size', 'cmd_buffer->state.compute_pipeline->base.spirv_size'),
+     ]),
+-    'CmdDispatchIndirect' : EntrypointTracepoint('dispatch'),
+     'CmdDispatchIndirect2KHR' : EntrypointTracepoint('dispatch'),
+ 
+     # trace_rays
+@@ -267,6 +272,7 @@ entrypoints_builder.add(' */')
+ entrypoints_builder.add()
+ entrypoints_builder.add('#include "radv_cmd_buffer.h"')
+ entrypoints_builder.add('#include "radv_entrypoints.h"')
++entrypoints_builder.add('#include "radv_pipeline_compute.h"')
+ entrypoints_builder.add('#include "radv_tracepoints.h"')
+ entrypoints_builder.add()
+ 
+diff --git a/src/amd/vulkan/tools/radv_spm.c b/src/amd/vulkan/tools/radv_spm.c
+index 8d9628f..897d136 100644
+--- a/src/amd/vulkan/tools/radv_spm.c
++++ b/src/amd/vulkan/tools/radv_spm.c
+@@ -105,6 +105,9 @@ radv_spm_init(struct radv_device *device)
+    if (!ac_init_spm(gpu_info, pc, &device->spm))
+       return false;
+ 
++   /* Shader clocks between two samples, a multiple of 32. A counter holds 16 bits, so a busy one needs less. */
++   device->spm.sample_interval = debug_get_num_option("RADV_SPM_SAMPLE_INTERVAL", device->spm.sample_interval);
++
+    /* Default buffer size to 32MB. */
+    device->spm.buffer_size = (uint32_t)debug_get_num_option("RADV_CACHE_COUNTERS_BUFFER_SIZE", 32 * 1024 * 1024);
+ 
+diff --git a/src/amd/vulkan/tools/radv_sqtt.c b/src/amd/vulkan/tools/radv_sqtt.c
+index b22cbc1..9f3262a 100644
+--- a/src/amd/vulkan/tools/radv_sqtt.c
++++ b/src/amd/vulkan/tools/radv_sqtt.c
+@@ -630,15 +630,17 @@ radv_end_sqtt(struct radv_queue *queue)
+    radv_emit_wait_for_idle(device, cs);
+ 
+    if (device->spm.bo) {
+-      radeon_check_space(ws, cs->b, 8);
++      radeon_check_space(ws, cs->b, 32);
+       ac_emit_spm_stop(cs->b, cs->hw_ip, &pdev->info);
+    }
+ 
+    /* Stop SQTT. */
+    radv_emit_sqtt_stop(device, cs);
+ 
+-   if (device->spm.bo)
++   if (device->spm.bo) {
++      radv_emit_wait_for_idle(device, cs); /* the RLC may still write its last samples */
+       ac_emit_spm_reset(cs->b);
++   }
+ 
+    /* Restore previous state by disabling SQG events. */
+    ac_emit_cp_spi_config_cntl(cs->b, pdev->info.gfx_level, false);
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+index 7c01a41..2557f23 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+@@ -1655,6 +1655,14 @@ radv_amdgpu_ctx_set_pstate(struct radeon_winsys_ctx *rwctx, enum radeon_ctx_psta
+     */
+    const uint64_t abs_timeout_ns = os_time_get_absolute_timeout(timeout);
+ 
++   /* Another context may already hold the state we want. */
++   uint32_t current_pstate = 0;
++   if (new_pstate != AMDGPU_CTX_STABLE_PSTATE_NONE &&
++       !ac_drm_cs_ctx_stable_pstate(ctx->ws->dev, ctx->ctx_handle, AMDGPU_CTX_OP_GET_STABLE_PSTATE, 0,
++                                    &current_pstate) &&
++       current_pstate == new_pstate)
++      return 0;
++
+    r = 0;
+    do {
+       /* Wait 1 ms and try again. */

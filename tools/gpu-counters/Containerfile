@@ -1,0 +1,9 @@
+# Build and test environment of build.sh.
+FROM docker.io/rockylinux/rockylinux:10
+RUN dnf -y install dnf-plugins-core epel-release \
+ && dnf config-manager --set-enabled crb \
+ && dnf -y install gcc gcc-c++ meson ninja-build pkgconf-pkg-config flex bison patch xz diffutils findutils \
+      python3-mako python3-pyyaml python3-packaging glslang glslc spirv-tools llvm-devel llvm-static \
+      elfutils-libelf-devel libzstd-devel zlib-ng-compat-devel expat-devel libxml2-devel \
+      vulkan-headers vulkan-loader-devel vulkan-validation-layers \
+ && dnf clean all

@@ -1,0 +1,20 @@
+#version 460
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(local_size_x = 32) in;
+layout(binding = 0) readonly buffer A { uvec4 a[]; };
+layout(binding = 1) readonly buffer B { uvec4 b[]; };
+layout(binding = 2) buffer C { float c[]; };
+
+#define MAT(T, use) coopmat<T, gl_ScopeSubgroup, 16, 16, use>
+void main() {
+  MAT(float16_t, gl_MatrixUseA) x;
+  MAT(float16_t, gl_MatrixUseB) y;
+  MAT(float, gl_MatrixUseAccumulator) z;
+  coopMatLoad(x, a, 0, 2, gl_CooperativeMatrixLayoutRowMajor);
+  coopMatLoad(y, b, 0, 2, gl_CooperativeMatrixLayoutColumnMajor);
+  coopMatLoad(z, c, 0, 16, gl_CooperativeMatrixLayoutRowMajor);
+  z = coopMatMulAdd(x, y, z);
+  coopMatStore(z, c, 0, 16, gl_CooperativeMatrixLayoutRowMajor);
+}
