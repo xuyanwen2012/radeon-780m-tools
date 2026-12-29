@@ -1,0 +1,42 @@
+name: CI
+
+# The Python tests, on made-up captures. No GPU, no patched Mesa and no guard: nothing here captures
+# a trace, reads a counter or measures a time.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  oldest-python:
+    name: Python 3.12, the oldest that the tools allow
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 --version
+      - run: python3 -m unittest discover tools/tests
+      - run: python3 -m unittest discover phone-kit/tests
+
+  glslc:
+    name: Current Python, and glslc
+    runs-on: ubuntu-24.04
+    # The glslc of Ubuntu 24.04 does not know GL_EXT_integer_dot_product, which cycles.py uses.
+    container: ubuntu:26.04
+    timeout-minutes: 10
+    steps:
+      - name: Install Python and glslc
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git glslc python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A test that needs glslc skips itself without it.
+      - run: glslc --version && python3 --version
+      - run: python3 -m unittest discover tools/tests
+      - run: python3 -m unittest discover phone-kit/tests
